@@ -1,0 +1,6 @@
+opencv-python
+numpy
+streamlit
+nidaqmx; platform_system == "Windows"
+pygame
+pillow

@@ -1,0 +1,977 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="code"/></w:pPr><w:r><w:t><![CDATA[classdef XrayGUI_V4_1X < matlab.apps.AppBase
+
+    % Properties that correspond to app components
+    properties (Access = public)
+        UIFigure                      matlab.ui.Figure
+        TestFlagTextArea              matlab.ui.control.TextArea
+        TestFlagTextAreaLabel         matlab.ui.control.Label
+        TestMoveTextArea              matlab.ui.control.TextArea
+        TestMoveTextAreaLabel         matlab.ui.control.Label
+        MinObejctSizeTextArea         matlab.ui.control.TextArea
+        MinObejctSizeTextAreaLabel    matlab.ui.control.Label
+        PlateDifferenceTextArea       matlab.ui.control.TextArea
+        PlateDifferenceTextAreaLabel  matlab.ui.control.Label
+        LXDSLabel                     matlab.ui.control.Label
+        NonOFOTextArea                matlab.ui.control.TextArea
+        NonOFOTextAreaLabel           matlab.ui.control.Label
+        rValueTextArea                matlab.ui.control.TextArea
+        rValueTextAreaLabel           matlab.ui.control.Label
+        ObjectSizeDetectedTextArea    matlab.ui.control.TextArea
+        ObjectSizeDetectedTextAreaLabel  matlab.ui.control.Label
+        ForeignObjectTextArea         matlab.ui.control.TextArea
+        ForeignObjectTextAreaLabel    matlab.ui.control.Label
+        ForeignObjectLabel            matlab.ui.control.Label
+        PlateProcessingLabel          matlab.ui.control.Label
+        HISCAN6046siLabel             matlab.ui.control.Label
+        Label                         matlab.ui.control.Label
+        ImageProcessingTextArea       matlab.ui.control.TextArea
+        ImageProcessingTextAreaLabel  matlab.ui.control.Label
+        StartButton                   matlab.ui.control.Button
+        StopButton                    matlab.ui.control.Button
+        Image2                        matlab.ui.control.Image
+        Image                         matlab.ui.control.Image
+        UIAxes_Panel                  matlab.ui.control.UIAxes
+        UIAxes_ForeignObject          matlab.ui.control.UIAxes
+        UIAxes                        matlab.ui.control.UIAxes
+    end
+
+
+    properties (Access = private)
+
+        %% Variable Declaration
+        webcamObject
+        imageObject
+        objectDetected
+        iPrevious
+        gs
+        gsFil
+        gsFiltered
+        I
+        gsFiltered2
+        Camera
+        himg
+        vidobj
+        ScanningStatus
+        clockRun
+        similarityImg
+        thresh
+        SensitivityPro
+        s
+        sList
+        BlackArea
+        PB
+        iPlate
+        ch1
+        ch2
+
+        %Variables for Checking if conveyor stops when Matlab gives signal
+        StopCheckConditionFlag = false;  % Condition to start the timer
+        StopCheckResultFlag = false;    % Result flag of the check. True means it did not stop.
+        StopCheckTimerObj timer         % Timer object
+
+         %Variables for making timer to generate stop signal
+        ConveyorStopSignalStart = false;  % Condition to start the timer
+        ConveyorStopSignalOutput = false;    % Result flag of the check. True means signal stop the conveyor.
+        ConveyorStopTimerObj timer         % Timer object
+    end
+
+
+    methods (Access = private)
+
+        function StopCheckFunction(app)
+        app.StopCheckConditionFlag = true;
+        end
+
+        function ConveyorStopSignalReset(app)
+         app.ConveyorStopSignalStart = false;
+        end
+    end
+
+
+    % Callbacks that handle component events
+    methods (Access = private)
+
+        % Code that executes after component creation
+        function startupFcn(app)
+
+            %  app.clockRun = 1;
+            %  pause(5);
+            %             while app.clockRun
+            %                 if app.clockRun == 0
+            %                     break;
+            %                 end
+
+            %                 pause(1);
+
+            % TO PUT DATE AND TIME
+            t = datetime('now');
+            textLabel = sprintf('%s', t);
+            app.Label.Text = textLabel;
+
+            drawnow;
+            app.UIFigure.WindowState = 'maximized';
+
+            %% Declaring the BellSound
+            [y, Fs] = audioread('ac-bel-105874.mp3');
+            app.PB = audioplayer(y,Fs);
+
+            %% Initializing and declaring USB DIO
+            app.ch1 = daq("ni");
+            app.ch2 = daq("ni");
+            %%addinput(app.s, "Dev1", "port1/line3", 'Digital');
+
+            addoutput(app.ch1,"Dev1","port0/line0","Digital");
+            addoutput(app.ch2,"Dev1","port0/line1","Digital");
+            app.ScanningStatus = 0;
+            %             app.s.Channels;
+
+            %                 pause(1);
+            %             end
+        end
+
+        % Button pushed function: StopButton
+        function StopButtonPushed(app, event)
+
+            %% When stop button is pressed, modify the Text Box into "OFF" and turn off scanning+stop image grabber live video.
+
+            if app.ScanningStatus ==1
+                answer = 'OFF';
+                stoppreview(app.vidobj);
+                pause(1)
+                imaqreset;
+                app.ScanningStatus = 0;
+                app.ImageProcessingTextArea.Value = answer;
+                %             stoppreview(app.vidobj);
+               
+                % set(handles.btnStop,'userdata',1)
+            end
+        end
+
+        % Button pushed function: StartButton
+        function StartButtonPushed(app, event)
+
+            if app.ScanningStatus == 0
+                %%Declaring audio file for the alarm when foreign object is
+                %%detected
+                [y, Fs] = audioread('BellSound.wav');
+                app.PB = audioplayer(y,Fs);
+
+                app.objectDetected = 0; %Initially, set the object Detected to 0 so that
+
+                % app.vidobj = VideoGrabber1280x1024TRIAL;
+                %% Grabbing the output from Video Grabber
+                app.vidobj = MiniPC_VideoGrabber1280x1024;
+                imaqhwinfo;
+                app.I = getsnapshot(app.vidobj);
+                pause(0.5);
+                %% Plotting the LIVE video on the GUI
+                %             ax1 = app.UIAxes;
+                %             ax2 = app.UIAxes_Panel;
+                %             ax3 = app.UIAxes_ForeignObject;
+                im = image(app.UIAxes, zeros(size(app.I), 'int8'));
+                axis(app.UIAxes, 'image');
+                hold(app.UIAxes,"on")
+                xEnd1 = size(app.I,1);
+                yEnd1 = size(app.I,2);
+                rectangle(app.UIAxes, 'Position', [0 0 yEnd1 xEnd1], 'EdgeColor','black', 'LineWidth',1);
+                hold(app.UIAxes_ForeignObject,"off")
+                % box(app.UIAxes,"on")
+                % ax1.Color = [1 1 1];
+                % ax1.LineWidth = 10;
+                preview(app.vidobj,im);
+            end
+
+            app.gs = im2gray(app.I); %turn the output into grayscale.
+            gsPlate = app.gs;
+            foAmount = 0;
+            alreadyRan = 0;
+            app.ScanningStatus = 1;
+            answer = 'ON'; %show on the text box that the scanning is running.
+            app.ImageProcessingTextArea.Value = answer;
+            scanResult = 'Processing';
+            app.ForeignObjectTextArea.Value = scanResult;
+            %             app.SensitivityPro = app.SensitivitySlider.Value; % Get the value of the sensitivity from the Slider
+
+            %TEST FOR CHECKING IF CONVEYOR STOP-------------------
+                                         % Create the timer
+                                     app.StopCheckTimerObj = timer('ExecutionMode', 'singleShot', ...
+                                                           'StartDelay', 0.5, ...
+                                                           'TimerFcn', @(~, ~) app.StopCheckFunction());
+                                                     % Create the timer
+                                     app.ConveyorStopTimerObj = timer('ExecutionMode', 'singleShot', ...
+                                                           'StartDelay', 0.2, ...
+                                                           'TimerFcn', @(~, ~) app.ConveyorStopSignalReset());
+                                            
+
+            %% Loop to process the image
+            while app.ScanningStatus
+
+            tic; %START TIMER FOR TIC TOC TO CHECK LOOP DURATION
+            
+                try
+        
+            % TO PUT DATE AND TIME
+            t = datetime('now');
+            textLabel = sprintf('%s', t);
+            app.Label.Text = textLabel;
+
+                    
+                    app.I = getsnapshot(app.vidobj); % To capture the image on every loop
+
+                    %% Filter out Erde in Colour
+                    app.iPlate = app.I;
+                    % Define thresholds for channel 1 based on histogram settings
+                    channel1MinErde = 0.000;
+                    channel1MaxErde = 255.000;
+
+                    % Define thresholds for channel 2 based on histogram settings
+                    channel2MinErde = 40.000;
+                    channel2MaxErde = 230.000;
+
+                    % Define thresholds for channel 3 based on histogram settings
+                    channel3MinErde = 60.000;
+                    channel3MaxErde = 215.000;
+
+                    % Create mask based on chosen histogram thresholds
+                    sliderBWerde = (app.iPlate(:,:,1) >= channel1MinErde ) & (app.iPlate(:,:,1) <= channel1MaxErde) & ...
+                        (app.iPlate(:,:,2) >= channel2MinErde ) & (app.iPlate(:,:,2) <= channel2MaxErde) & ...
+                        (app.iPlate(:,:,3) >= channel3MinErde ) & (app.iPlate(:,:,3) <= channel3MaxErde);
+                    BWerde = sliderBWerde;
+
+                    % Initialize output masked image based on input image.
+                    foNonErde = app.iPlate;
+
+                    % Set background pixels where BW is false to zero.
+                    foNonErde(repmat(~BWerde,[1 1 3])) = 255;
+                    %% Convert to grayscale for processing non green object
+                    app.gs = im2gray(foNonErde);
+                    %     figure, imshow(gs), title('Erde Filtered');
+                    %app.gs = im2gray(app.I); % Convert it to GrayScale
+                    %To put the date and time
+                    %                 t = datetime('now');
+                    %                 textLabel = sprintf('%s', t);
+                    %                 app.Label.Text = textLabel;
+
+                    %% Noise filtering
+                    app.gsFil = filter2(fspecial('average',4),app.gs)/255; % 4 was good but border created, divided by 255 difference
+
+                    [rows, columns, ~] = size(app.gsFil);
+
+                    xSub = columns-4;
+                    ySub = rows-54;
+
+                    %gsCropped = imcrop(app.gsFil,[3.51 3.51 665 880]); %Crop to remove the border
+                    gsCropped = imcrop(app.gsFil,[2 52 xSub ySub]);
+                    app.iPlate = imcrop(app.iPlate,[2 52 xSub ySub]);
+                    inpict = im2double(gsCropped); %to convert into double
+                    outpict = medfilt2(inpict,[1 5]); %filter to remove noise
+                    app.thresh=outpict;
+                    %                 app.thresh(app.thresh>=0.87)=1; %to convert the pixel that is above 0.87 into 1
+                    app.gsFiltered = imadjust(app.thresh,[0.1 1],[0 1]);  % to adjust the sentivity, make picture appears stronger
+
+                    r = gsCropped(500,664); % Pixel location of where the edge of the plate should be
+                    app.rValueTextArea.Value = int2str(r*100);
+                    %% If the plate passed through the border
+                    %                 if r >= 0.87 %the value of the background
+
+                    %% Box Bounding
+                    %Binarizing the panel
+                    iBWpanel = imbinarize(app.gsFiltered); % To binarize the filtered grayscale picture
+                    BWdfill = imfill(~iBWpanel, 'holes'); % The plate does not have 100% equally distributed density, imfill will make the plate intactly square
+                    BWnobord = imclearborder(BWdfill); % To straighten the border
+                    seD = strel('diamond',2);
+                    BWfinal = imerode(BWnobord,seD);
+                    BWfinal = bwareafilt(BWfinal, 1);
+                    %               pixelWidth = 0;
+                    pixelLength = 0;
+                    props = regionprops(BWfinal, 'BoundingBox', 'Centroid'); % To get the regionprops value of the plate
+                    boundingBox = [props.BoundingBox];
+
+                    arrayBB = numel(boundingBox); %check amount of point lengths of the object, it needs to be 4 point, it is starting from 0.
+                    if arrayBB==4
+                        pixelWidth = boundingBox(3);
+                        pixelLength = boundingBox(4);
+                        mmWidth = pixelWidth / 1.5;
+                        mmLength = pixelLength/1.4;
+                    end
+                    %                     pixelWidth = boundingBox(3);
+                    %                     pixelLength = boundingBox(4);
+                    %
+                    %
+                    %                     mmWidth = boundingBox(3)/ 1.5;
+                    %                     mmLength = boundingBox(4)/1.5;
+
+                    mmWidthAdj = '';
+                    mmLengthAdj= '';
+
+                    %Sizes:
+                    %260x330x35 width=260 length= 330
+                    %400x350x25 width=400 length=350
+                    %Categorizing the sizes
+
+                    if arrayBB==4
+                        mmWidthAdj = mmWidth;
+                        mmLengthAdj= mmLength;
+                    end
+                    str_width = sprintf('%0.0f',mmWidthAdj);
+                    str_length = sprintf('%0.0f',mmLengthAdj);
+                    
+                    %BWoutline = bwperim(BWfinal);
+                    %BWoutlineT = imdilate(BWoutline, strel('disk',4));
+                    %Segout = app.gsFiltered;
+                    %Segout(BWoutlineT) = 255;
+                    %  figure, imshow(Segout), title('outlined original image');
+                    if arrayBB==4
+
+                        boxLoc = cat(2, props.BoundingBox);
+                        centroids = cat(2, props.Centroid);
+
+                        %To get the property of the boundingbox
+                        bbox = props.BoundingBox;
+                        x1 = ceil(bbox(1));
+                        x2 = round(x1 + bbox(3));
+                        y1 = ceil(bbox(2));
+                        y2 = round(y1 + bbox(4));
+                        I2 = app.iPlate;
+                        app.iPlate(y1:y2, x1:x2, :) = 255;
+
+                        ibwArea = imbinarize(im2gray(app.iPlate));
+                        app.iPlate = bsxfun(@times, I2, cast(ibwArea , 'like', I2));
+                        app.iPlate(app.iPlate==0) = 255;
+
+
+                        % CHECKING METAL ONLY
+                        % Define thresholds for channel 1 based on histogram settings
+                        % RED
+                        %                         channel1MinMetal = 0.000;
+                        %                         channel1MaxMetal = 200.000;
+                        %
+                        %                         % Define thresholds for channel 2 based on histogram settings
+                        %                         % GREEN
+                        %                         channel2MinMETAL = 0.000;
+                        %                         channel2MaxMETAL = 190.000; %210
+                        %
+                        %                         % Define thresholds for channel 3 based on histogram settings
+                        %                         % BLUE
+                        %                         channel3MinMETAL = 0.000;
+                        %                         channel3MaxMETAL = 255.000;
+                        %
+                        %                         % Create mask based on chosen histogram thresholds
+                        %                         sliderBWmetal = (app.iPlate(:,:,1) >= channel1MinMetal ) & (app.iPlate(:,:,1) <= channel1MaxMetal) & ...
+                        %                             (app.iPlate(:,:,2) >= channel2MinMETAL ) & (app.iPlate(:,:,2) <= channel2MaxMETAL) & ...
+                        %                             (app.iPlate(:,:,3) >= channel3MinMETAL ) & (app.iPlate(:,:,3) <= channel3MaxMETAL);
+                        %                         bwMETAL = sliderBWmetal;
+                        %
+                        %                         % Initialize output masked image based on input image.
+                        %                         foMETAL = app.iPlate;
+                        %
+                        %                         % Set background pixels where BW is false to zero.
+                        %                         foMETAL(repmat(~bwMETAL,[1 1 3])) = 255;
+                        %                         amountMETAL = sum(bwMETAL(:)== 1);
+
+                        % FILTER OUT PLATE, only green and blue foreign object is here
+                        % Define thresholds for channel 1 based on histogram settings
+                        % RED
+                        channel1Min = 0.000;
+                        channel1Max = 190.000;
+
+                        % Define thresholds for channel 2 based on histogram settings
+                        % GREEN
+                        channel2Min = 0.000;
+                        channel2Max = 255.000; %210
+
+                        % Define thresholds for channel 3 based on histogram settings
+                        % BLUE
+                        channel3Min = 0.000;
+                        channel3Max = 255.000;
+
+                        % Create mask based on chosen histogram thresholds
+                        sliderBW = (app.iPlate(:,:,1) >= channel1Min ) & (app.iPlate(:,:,1) <= channel1Max) & ...
+                            (app.iPlate(:,:,2) >= channel2Min ) & (app.iPlate(:,:,2) <= channel2Max) & ...
+                            (app.iPlate(:,:,3) >= channel3Min ) & (app.iPlate(:,:,3) <= channel3Max);
+                        BW = sliderBW;
+
+                        % Initialize output masked image based on input image.
+                        foNonOrganic = app.iPlate;
+
+                        % Set background pixels where BW is false to zero.
+                         foNonOrganic(repmat(~BW,[1 1 3])) = 255;
+                        foNonOrganic = im2gray(foNonOrganic);
+                        ibwFoNonOrganic = ~imbinarize(im2gray(foNonOrganic));
+
+                        %Filter noise/small particle
+                        seMETAL = strel('disk',1); %original 10
+                        ibwFoNonOrganic = imopen(ibwFoNonOrganic,seMETAL);
+                        %     J = bwareafilt(~J,[150 10000]);
+
+                        % foAmount = sum(BW(:)== 1);
+                        foAmount = sum(ibwFoNonOrganic(:)== 1);
+                        %figure, imshow(foNonOrganic), title('Processed Metal Organic')
+
+                        %To turn to plate only image to gs
+                        gsPlate = bsxfun(@times, app.thresh, cast(ibwArea , 'like', app.thresh));
+                        gsPlate(gsPlate==0) = 1;
+                    end
+
+                    %% To filter out greyish background
+
+                    tf = gsPlate < 0.99 & gsPlate > 0; % filtering the plate from the background
+                    meanIntensity = mean(reshape(gsPlate(tf),1,[])); % to reshape the matrix of the plate into single column
+                    %meanIntensity = mean(tf);
+                    pX = 5; % Percentage of boundaries
+                    %                     app.PlateDifferenceTextArea.Value = num2str(pX); % To display the Sensitivity in a text box.
+                    boundaries = meanIntensity *(pX/100); % To be able to adjust the boundaries to differentiate between the plate and foreign object
+                    darkBoundaries = meanIntensity - boundaries;
+
+                    %brightBoundaries = meanIntensity + boundaries;
+                    %amountGrey = sum(app.gsFiltered(:) < brightBoundaries);
+
+                    fo = (gsPlate>darkBoundaries); % binarized image of foreign object
+                    %panelIMG = ~(outpict<0.87); %binarized image of panel
+                    se = strel('disk',2);
+                    J = imclose(fo,se);
+                    J = bwareafilt(~J,[200 10000]); %filter out small objects (noise) while inverting the image. Foreign object will have value 1 while the rest is 0. Value is 30 originally
+
+                    %Sticth the outpict - NOT USED ANYMORE
+                    %                     sm = strel('disk',4);
+                    %                     %                     app.gsFiltered2 = imopen(outpict, sm);
+                    %                     app.gsFiltered2 = imopen(gsPlate, sm);
+
+                    %% Plotting image to axis
+                    %Binarized the panel
+                    foALL = J;
+                    % foRP = regionprops(J, 'all'); % Regionprops will return values of the foreign object
+                    foRP = regionprops(foALL, 'all');
+                    foBoundingBox = [foRP.BoundingBox]; %bounding box is to plot it.
+                    arrayfoRP =numel(foBoundingBox);
+
+                    % To get the dimension of the picture
+                    xEnd2 = size(gsPlate,1);
+                    yEnd2 = size(gsPlate,2);
+
+                    % To plot the image (gray scale cropped and filtered) on the GUI
+                    axis(app.UIAxes_Panel, 'image');
+                    imshow(gsPlate,'Parent',app.UIAxes_Panel); %panelIMG
+                    hold(app.UIAxes_Panel,"on")
+                    
+                    %To plot black lines around it as a frame, there is no
+                    %built in feature to have the frame, the original frame
+                    %is washed away when the image is being plotted to the
+                    %figure
+                    if arrayBB==4
+                        rectangle(app.UIAxes_Panel, 'Position', [0 0 yEnd2 xEnd2], 'EdgeColor','black', 'LineWidth',1);  %To plot black lines around it as a frame, there is no
+                        %built in feature to have the frame, the original frame
+                        %is washed away when the image is being plotted to the
+                        %figure
+                        rectangle(app.UIAxes_Panel, 'Position', boundingBox, 'EdgeColor','g', 'LineWidth',2); % To plot a square surrounding the plate
+                        % To give details of the dimension of the plate
+                        text(app.UIAxes_Panel,centroids(:,1), boundingBox(:,2) -5, str_width,'HorizontalAlignment', 'center', 'VerticalAlignment','bottom', 'Fontsize',10,'Color','b')
+                        text(app.UIAxes_Panel,boxLoc(:,1) -5, boundingBox(:,2)+(pixelLength/2), str_length, 'HorizontalAlignment', 'right', 'Fontsize',10,'Color','b')
+                    end
+                    if arrayfoRP==4
+                        %To circle every foreign object
+                        for k = 1 : length(foRP)
+                            BB = foRP(k).BoundingBox;
+                            rectangle(app.UIAxes_Panel, 'Position', [BB(1),BB(2),BB(3),BB(4)], 'EdgeColor','r', 'LineWidth',0.5);
+                        end
+                    end
+                    hold(app.UIAxes_Panel,"off")
+
+                    axis(app.UIAxes_ForeignObject, 'image');
+                    imshow(~J,'Parent',app.UIAxes_ForeignObject); %J is inverted so foreign object is black on the GUI.
+                    hold(app.UIAxes_ForeignObject,"on")
+                    xEnd3 = size(~J,1);
+                    yEnd3 = size(~J,2);
+                    rectangle(app.UIAxes_ForeignObject, 'Position', [0 0 yEnd3 xEnd3], 'EdgeColor','black', 'LineWidth',1); %To plate the frame
+                    hold(app.UIAxes_ForeignObject,"off")
+
+                    %% To store the picture
+
+                    totalBlack = sum(~J(:) == 0); % Calculate the amount of pixel of the foreign object
+                    answer = 'ON'; %To tell that the scanning is running
+                    app.ImageProcessingTextArea.Value = answer;
+
+                    %To set iPrevious during first run
+                    if alreadyRan == 0
+                        gsPlate = app.gsFiltered;
+                        app.iPrevious = gsPlate; % Comparison between current and previous picture, need to be handled on first run
+                        totalPanelBefore = 0;
+                        alreadyRan = 1;
+                        watchdog = 1;
+                    end
+                    app.ObjectSizeDetectedTextArea.Value = int2str(totalBlack); % To tell the amount of pixel of the foreign object (show in GUI)
+                    differenceCor = corr2(gsPlate, app.iPrevious); %To find the difference of image, range from 0-1
+
+                    % ssimval = ssim(app.iPrevious, app.gsFiltered);
+
+                    app.NonOFOTextArea.Value = num2str(foAmount); %To diplay the difference on the GUI
+                    %app.NonOFOTextArea.Value = num2str(ssimval);
+                    %ResultComparison = isequal(app.iPrevious, app.gs);
+                    %If differenceCor <= 0.85
+                    %
+
+                    %                     app.BlackArea =  app.SizeSlider.Value; %To define the max size limit of the foreign object
+                    app.BlackArea = 1500;
+                    app.MinObejctSizeTextArea.Value = num2str(app.BlackArea);%To give feedback value and display it on a text box in the GUI
+
+                    totalPanel = sum(gsPlate, 'all');
+                    panelDifference = totalPanel-totalPanelBefore;
+                    app.PlateDifferenceTextArea.Value = num2str(panelDifference);
+                    currDate = strrep(datestr(now,'yyyy-mm-dd'), ':', '_'); %getting the current date for creating folder
+
+                    if app.StopCheckConditionFlag == true  %If the flag to check  if conveyor has stopped is true
+                        if differenceCor <= 0.95
+                            app.StopCheckResultFlag = true;
+                            app.TestFlagTextArea.Value = 'Moving'
+                        else
+                            app.StopCheckResultFlag = false;
+                            app.TestFlagTextArea.Value = 'Stopped'
+                        end
+                        app.StopCheckConditionFlag = false;
+                    end
+
+                    app.TestMoveTextArea.Value = num2str(differenceCor);
+
+                    if arrayBB==4
+                        allFO = J+ibwFoNonOrganic+foAmount;
+                        if differenceCor <= 0.95 && panelDifference < -600 ||  panelDifference >= 600  %if the plate between the frames are different, then run the codes below
+                            if totalBlack > app.BlackArea || foAmount > 2500 && differenceCor <= 0.94 %if foreign object detected
+                                %disp(['totalBlack: ', int2str(totalBlack)]);
+                                %disp(['app.BlackArea: ', num2str(app.BlackArea)]);
+                                %disp(['foAmount: ', num2str(foAmount)]);
+                                %disp(['differenceCor: ', num2str(differenceCor)]);
+                                %disp(['mmWidthAdj: ', num2str(mmWidthAdj)]);
+                                %disp(['mmLength: ', num2str(mmLength)]);
+                                app.UIFigure.Color = 'r'; %Make background UI red
+                                 play(app.PB); %play bell
+                                 scanResult = 'FOREIGN OBJECT DETECTED'; %Put this text on the text box
+                                %app.ForeignObjectTextArea.Value = scanResult;
+%                                 app.Label.Text = scanResult;
+                                app.objectDetected = 1;
+                                if foAmount < 50000 && mmWidthAdj > 150 && mmLength > 150
+
+                                    %Stop conveyor sequence
+                                    write(app.ch1,1); %Stop Conveyor
+                                    %Play an alarm sound
+                                    disp(['Stop Conveyor']); %---------------------------------------------
+                                    %pause(0.2);
+                                    %write(app.ch1,0);
+                                    
+%                                   pause(3);
+
+                                    % for z = 1:2
+                                    %     watchdog = watchdog * -1;
+                                    %     if watchdog == 1
+                                    %         write(app.ch2, 1);
+                                    %     end
+                                    %     if watchdog == -1
+                                    %         write(app.ch2, 0);
+                                    %     end
+                                    %     disp(['Watchdog FOR']);
+                                    %     pause(0.2);
+                                    % end
+                                    
+                              %TEST FOR CHECKING IF CONVEYOR STOP------------------
+                                            % Start the timer
+                                     stop(app.StopCheckTimerObj);
+                                     start(app.StopCheckTimerObj);
+                                % END TEST FOR CHECKING IF CONVEYOR STOP------------------------------------
+
+                                 %TEST FOR GENERATING CONVEYOR STOP SIGNAL--------------------
+                                            % Start the timer
+                                     stop(app.ConveyorStopTimerObj);
+                                     start(app.ConveyorStopTimerObj);
+                                % END TEST FOR GENERATING CONVEYOR STOP SIGNAL------------------------------------
+
+
+                                    folderNameBad = strcat('G:\My Drive\XRay_Results\', currDate, '\Bad'); %To set the folder path for bad plates
+                                    folderNameBad_Backup = strcat('C:\Users\Production\MATLAB Drive\BadPlatesBackup\', currDate); %To set the folder path for bad plates fallback
+
+
+                                    if not(isfolder(folderNameBad))
+                                        mkdir(folderNameBad) %Create the folder for the bad plates if it does not exist
+                                    end
+
+                                    if not(isfolder(folderNameBad_Backup))
+                                        mkdir(folderNameBad_Backup) %Create the folder for the bad plates if it does not exist
+                                    end
+
+                                    if isfolder(folderNameBad)
+                                        %Generate required variables
+                                        ImOutFolderBad=folderNameBad;
+                                        ImNameBad=strcat(datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                        ImNameOFO=strcat(datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'_OFO.png');
+
+                                        %                                     Compose inputs
+                                        ImFileOutBad = fullfile(ImOutFolderBad, ImNameBad);
+                                        ImFileOutOFO = fullfile(ImOutFolderBad, ImNameOFO);
+
+                                        %write to file
+                                        imwrite(app.I,ImFileOutBad);
+%                                         imwrite(~allFO,ImFileOutOFO);
+
+                                        %Compose inputs
+                                        %                                     ImFileOutBad = fullfile(ImOutFolderBad, ImNameBad);
+                                        %                                     ImCell = {app.I, ~allFO};
+
+                                        %                                     %Create montage and extract color data from the image object
+                                        %                                     f = figure('visible', 'off');
+                                        %                                     imageCombined=montage(ImCell);
+                                        %                                     montage_IM = imageCombined.CData;
+                                        %
+                                        %                                     %write to file
+                                        %                                     imwrite(montage_IM,ImFileOutBad);
+                                        %                                     f = 0;
+                                    end
+
+                                    if isfolder(folderNameBad_Backup)
+                                        %Generate required variables
+                                        ImOutFolderBad_Backup=folderNameBad_Backup;
+                                        ImNameBad=strcat(datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                        ImNameOFO=strcat(datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'_OFO.png');
+
+                                        %                                     Compose inputs
+                                        ImFileOutBad = fullfile(ImOutFolderBad_Backup, ImNameBad);
+                                        ImFileOutOFO = fullfile(ImOutFolderBad_Backup, ImNameOFO);
+
+                                        %write to file
+                                        imwrite(app.I,ImFileOutBad);
+                                    end
+
+                                end
+
+
+                                % filename = strcat('G:\My Drive\XRay\Bad\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                % filename = strcat('C:\Users\Production\Documents\XRay_Result\Bad\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                %                             filename = strcat('G:\Shared drives\Produktion\XRayTesting\Bad\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                %                             imwrite(app.I, filename); % Store the grayscale picture on Google Drive
+
+
+
+                            end
+
+                            if totalBlack<app.BlackArea && foAmount <= 2500 %if no foreign object detected
+                                app.UIFigure.Color = '[1 1 1]'; %Set the UI into white
+                                scanResult = 'No Foreign Object';
+                                app.ForeignObjectTextArea.Value = scanResult;
+%                                 app.Label.Text =  scanResult; %To put this text on the text box
+                                %                             filename = strcat('G:\My Drive\XRay\Good\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                %                             filename = strcat('C:\Users\Production\Documents\XRay_Result\Good\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                %                             filename = strcat('G:\Shared drives\Produktion\XRayTesting\Good\',datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+                                %                             imwrite(app.I, filename); % Store the grayscale picture on Google Drive
+
+                                folderNameGood = strcat('G:\My Drive\XRay_Results\', currDate, '\Good'); %To set the folder path for bad plates
+
+                                if not(isfolder(folderNameGood))
+                                    mkdir(folderNameGood) %Create the folder for the bad plates if it does not exist
+                                end
+
+                                if isfolder(folderNameGood)
+                                    %Generate required variables
+                                    ImOutFolderGood=folderNameGood;
+                                    ImNameGood=strcat(datestr(now,'yyyy-mm-dd HH-MM-SS-FFF'),'.png');
+
+                                    %Compose inputs
+                                    ImFileOutGood = fullfile(ImOutFolderGood, ImNameGood);
+                                    %                                 ImCell = {app.I, ~allFO};
+
+                                    %Create montage and extract color data from the image object
+                                    %                                 f = figure('visible', 'off');
+                                    %                                 imageCombined=montage(ImCell);
+                                    %                                 montage_IM = imageCombined.CData;
+
+                                    %write to file
+                                    imwrite(app.I,ImFileOutGood);
+
+                                end
+                            end
+                        end
+                    end
+                    app.iPrevious = gsPlate; %to store the current image into variable iPrevious for the purpose of testing, before it was gsFiltered
+                    totalPanelBefore = totalPanel;
+                    % end
+                    
+                    disp(['2nd watchdog']);
+                     pause(0.1);
+                     watchdog = watchdog * -1;
+
+                    if watchdog == 1
+                        write(app.ch2, 1);
+                    end
+
+                    if watchdog == -1
+                        write(app.ch2, 0);
+                    end
+                    % write(app.s,0);
+                catch
+                    disp(['Catch']);
+                    % pause(1);
+                end
+                elapsedTimeTicToc = toc;
+                disp(['TicToc ', num2str(elapsedTimeTicToc)]);
+                write(app.ch1, (app.ConveyorStopSignalOutput == 1));
+            end
+
+        end
+
+        % Close request function: UIFigure
+        function UIFigureCloseRequest(app, event)
+
+
+            app.clockRun=0;
+            answer = 'OFF';
+            app.ImageProcessingTextArea.Value = answer;
+            if app.ScanningStatus ==1
+                
+                stoppreview(app.vidobj);
+                pause(1);
+                imaqreset;
+                app.ScanningStatus = 0;
+            end
+                %             d = daqlist("ni");
+                %             deviceInfo = d{1, "DeviceInfo"};
+                %             app.s = daq('ni');
+                %             stop(app.s);
+                app.delete;
+                %             delete(app)
+           
+
+        end
+
+        % Callback function
+        function SensitivitySliderValueChanged(app, event)
+            %             value = app.SensitivitySlider.Value;
+            %             app.SensitivityPro = value;
+        end
+    end
+
+    % Component initialization
+    methods (Access = private)
+
+        % Create UIFigure and components
+        function createComponents(app)
+
+            % Create UIFigure and hide until all components are created
+            app.UIFigure = uifigure('Visible', 'off');
+            app.UIFigure.Color = [1 1 1];
+            app.UIFigure.Position = [100 100 1538 799];
+            app.UIFigure.Name = 'MATLAB App';
+            app.UIFigure.CloseRequestFcn = createCallbackFcn(app, @UIFigureCloseRequest, true);
+
+            % Create UIAxes
+            app.UIAxes = uiaxes(app.UIFigure);
+            title(app.UIAxes, {''; ''})
+            app.UIAxes.XColor = 'none';
+            app.UIAxes.XTick = [];
+            app.UIAxes.XTickLabel = {};
+            app.UIAxes.YColor = 'none';
+            app.UIAxes.YTick = [];
+            app.UIAxes.YTickLabel = {};
+            app.UIAxes.BoxStyle = 'full';
+            app.UIAxes.LineWidth = 2;
+            app.UIAxes.FontSize = 24;
+            app.UIAxes.Clipping = 'off';
+            app.UIAxes.Tag = 'axes1';
+            app.UIAxes.Position = [27 110 446 621];
+
+            % Create UIAxes_ForeignObject
+            app.UIAxes_ForeignObject = uiaxes(app.UIFigure);
+            title(app.UIAxes_ForeignObject, {''; ''})
+            app.UIAxes_ForeignObject.XTick = [];
+            app.UIAxes_ForeignObject.YTick = [];
+            app.UIAxes_ForeignObject.BoxStyle = 'full';
+            app.UIAxes_ForeignObject.LineWidth = 2;
+            app.UIAxes_ForeignObject.Box = 'on';
+            app.UIAxes_ForeignObject.FontSize = 24;
+            app.UIAxes_ForeignObject.Position = [1063 130 446 621];
+
+            % Create UIAxes_Panel
+            app.UIAxes_Panel = uiaxes(app.UIFigure);
+            title(app.UIAxes_Panel, {''; ''})
+            app.UIAxes_Panel.XTick = [];
+            app.UIAxes_Panel.YTick = [];
+            app.UIAxes_Panel.BoxStyle = 'full';
+            app.UIAxes_Panel.LineWidth = 2;
+            app.UIAxes_Panel.Box = 'on';
+            app.UIAxes_Panel.FontSize = 24;
+            app.UIAxes_Panel.Position = [541 130 446 621];
+
+            % Create Image
+            app.Image = uiimage(app.UIFigure);
+            app.Image.Position = [1369 13 171 60];
+            app.Image.ImageSource = '01_Logo_Landpack_RGB.jpg';
+
+            % Create Image2
+            app.Image2 = uiimage(app.UIFigure);
+            app.Image2.Position = [1050 -10 338 87];
+            app.Image2.ImageSource = 'smiths-detection-vector-logo.png';
+
+            % Create StopButton
+            app.StopButton = uibutton(app.UIFigure, 'push');
+            app.StopButton.ButtonPushedFcn = createCallbackFcn(app, @StopButtonPushed, true);
+            app.StopButton.Position = [187 47 125 39];
+            app.StopButton.Text = 'Stop';
+
+            % Create StartButton
+            app.StartButton = uibutton(app.UIFigure, 'push');
+            app.StartButton.ButtonPushedFcn = createCallbackFcn(app, @StartButtonPushed, true);
+            app.StartButton.Position = [41 47 125 39];
+            app.StartButton.Text = 'Start';
+
+            % Create ImageProcessingTextAreaLabel
+            app.ImageProcessingTextAreaLabel = uilabel(app.UIFigure);
+            app.ImageProcessingTextAreaLabel.HorizontalAlignment = 'right';
+            app.ImageProcessingTextAreaLabel.Position = [86 10 102 22];
+            app.ImageProcessingTextAreaLabel.Text = 'Image Processing';
+
+            % Create ImageProcessingTextArea
+            app.ImageProcessingTextArea = uitextarea(app.UIFigure);
+            app.ImageProcessingTextArea.Position = [203 10 38 24];
+
+            % Create Label
+            app.Label = uilabel(app.UIFigure);
+            app.Label.FontSize = 28;
+            app.Label.Position = [641 50 514 81];
+
+            % Create HISCAN6046siLabel
+            app.HISCAN6046siLabel = uilabel(app.UIFigure);
+            app.HISCAN6046siLabel.HorizontalAlignment = 'center';
+            app.HISCAN6046siLabel.FontSize = 16;
+            app.HISCAN6046siLabel.Position = [73 697 282 36];
+            app.HISCAN6046siLabel.Text = 'HI-SCAN 6046si';
+
+            % Create PlateProcessingLabel
+            app.PlateProcessingLabel = uilabel(app.UIFigure);
+            app.PlateProcessingLabel.HorizontalAlignment = 'center';
+            app.PlateProcessingLabel.FontSize = 16;
+            app.PlateProcessingLabel.Position = [629 702 282 36];
+            app.PlateProcessingLabel.Text = 'Plate Processing';
+
+            % Create ForeignObjectLabel
+            app.ForeignObjectLabel = uilabel(app.UIFigure);
+            app.ForeignObjectLabel.HorizontalAlignment = 'center';
+            app.ForeignObjectLabel.FontSize = 16;
+            app.ForeignObjectLabel.Position = [1147 702 282 36];
+            app.ForeignObjectLabel.Text = 'Foreign Object';
+
+            % Create ForeignObjectTextAreaLabel
+            app.ForeignObjectTextAreaLabel = uilabel(app.UIFigure);
+            app.ForeignObjectTextAreaLabel.HorizontalAlignment = 'right';
+            app.ForeignObjectTextAreaLabel.Position = [342 58 84 22];
+            app.ForeignObjectTextAreaLabel.Text = 'Foreign Object';
+
+            % Create ForeignObjectTextArea
+            app.ForeignObjectTextArea = uitextarea(app.UIFigure);
+            app.ForeignObjectTextArea.Position = [441 57 99 25];
+
+            % Create ObjectSizeDetectedTextAreaLabel
+            app.ObjectSizeDetectedTextAreaLabel = uilabel(app.UIFigure);
+            app.ObjectSizeDetectedTextAreaLabel.HorizontalAlignment = 'right';
+            app.ObjectSizeDetectedTextAreaLabel.Position = [1281 689 118 22];
+            app.ObjectSizeDetectedTextAreaLabel.Text = 'Object Size Detected';
+
+            % Create ObjectSizeDetectedTextArea
+            app.ObjectSizeDetectedTextArea = uitextarea(app.UIFigure);
+            app.ObjectSizeDetectedTextArea.Position = [1427 688 78 25];
+
+            % Create rValueTextAreaLabel
+            app.rValueTextAreaLabel = uilabel(app.UIFigure);
+            app.rValueTextAreaLabel.HorizontalAlignment = 'right';
+            app.rValueTextAreaLabel.Position = [348 11 43 22];
+            app.rValueTextAreaLabel.Text = 'r Value';
+
+            % Create rValueTextArea
+            app.rValueTextArea = uitextarea(app.UIFigure);
+            app.rValueTextArea.Position = [406 11 32 21];
+
+            % Create NonOFOTextAreaLabel
+            app.NonOFOTextAreaLabel = uilabel(app.UIFigure);
+            app.NonOFOTextAreaLabel.HorizontalAlignment = 'right';
+            app.NonOFOTextAreaLabel.Position = [952 9 96 22];
+            app.NonOFOTextAreaLabel.Text = 'Non OFO';
+
+            % Create NonOFOTextArea
+            app.NonOFOTextArea = uitextarea(app.UIFigure);
+            app.NonOFOTextArea.Position = [1063 8 61 25];
+
+            % Create LXDSLabel
+            app.LXDSLabel = uilabel(app.UIFigure);
+            app.LXDSLabel.HorizontalAlignment = 'center';
+            app.LXDSLabel.FontSize = 24;
+            app.LXDSLabel.FontWeight = 'bold';
+            app.LXDSLabel.Position = [629 754 282 36];
+            app.LXDSLabel.Text = 'LXDS';
+
+            % Create PlateDifferenceTextAreaLabel
+            app.PlateDifferenceTextAreaLabel = uilabel(app.UIFigure);
+            app.PlateDifferenceTextAreaLabel.HorizontalAlignment = 'right';
+            app.PlateDifferenceTextAreaLabel.Position = [730 39 91 22];
+            app.PlateDifferenceTextAreaLabel.Text = 'Plate Difference';
+
+            % Create PlateDifferenceTextArea
+            app.PlateDifferenceTextArea = uitextarea(app.UIFigure);
+            app.PlateDifferenceTextArea.Position = [849 38 78 25];
+
+            % Create MinObejctSizeTextAreaLabel
+            app.MinObejctSizeTextAreaLabel = uilabel(app.UIFigure);
+            app.MinObejctSizeTextAreaLabel.HorizontalAlignment = 'right';
+            app.MinObejctSizeTextAreaLabel.Position = [731 2 90 22];
+            app.MinObejctSizeTextAreaLabel.Text = 'Min Obejct Size';
+
+            % Create MinObejctSizeTextArea
+            app.MinObejctSizeTextArea = uitextarea(app.UIFigure);
+            app.MinObejctSizeTextArea.Position = [849 1 78 25];
+
+            % Create TestMoveTextAreaLabel
+            app.TestMoveTextAreaLabel = uilabel(app.UIFigure);
+            app.TestMoveTextAreaLabel.HorizontalAlignment = 'right';
+            app.TestMoveTextAreaLabel.Position = [1385 85 60 22];
+            app.TestMoveTextAreaLabel.Text = 'Test Move';
+
+            % Create TestMoveTextArea
+            app.TestMoveTextArea = uitextarea(app.UIFigure);
+            app.TestMoveTextArea.Position = [1461 85 48 24];
+
+            % Create TestFlagTextAreaLabel
+            app.TestFlagTextAreaLabel = uilabel(app.UIFigure);
+            app.TestFlagTextAreaLabel.HorizontalAlignment = 'right';
+            app.TestFlagTextAreaLabel.Position = [1391 115 54 22];
+            app.TestFlagTextAreaLabel.Text = 'Test Flag';
+
+            % Create TestFlagTextArea
+            app.TestFlagTextArea = uitextarea(app.UIFigure);
+            app.TestFlagTextArea.Position = [1461 115 48 24];
+
+            % Show the figure after all components are created
+            app.UIFigure.Visible = 'on';
+        end
+    end
+
+    % App creation and deletion
+    methods (Access = public)
+
+        % Construct app
+        function app = XrayGUI_V4_1X
+
+            % Create UIFigure and components
+            createComponents(app)
+
+            % Register the app with App Designer
+            registerApp(app, app.UIFigure)
+
+            % Execute the startup function
+            runStartupFcn(app, @startupFcn)
+
+            if nargout == 0
+                clear app
+            end
+        end
+
+        % Code that executes before app deletion
+        function delete(app)
+
+            % Delete UIFigure when app is deleted
+            delete(app.UIFigure)
+        end
+    end
+end]]></w:t></w:r></w:p></w:body></w:document>
